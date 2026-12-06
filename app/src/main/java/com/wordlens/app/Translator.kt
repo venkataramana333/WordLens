@@ -5,6 +5,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 object Langs {
     // code to display name
@@ -19,14 +23,48 @@ object Langs {
 
 object Translator {
 
-    fun translate(text: String, target: String): String? =
-        viaGoogle(text, target) ?: viaMyMemory(text, target)
+    /**
+     * Tries Google first. If it has not answered within 2.5 seconds, the backup
+     * service starts in parallel and whichever succeeds first is used.
+     */
+    fun translate(text: String, target: String): String? {
+        val result = AtomicReference<String?>(null)
+        val latch = CountDownLatch(1)
+        val pending = AtomicInteger(1)
+
+        fun run(job: () -> String?) {
+            Thread {
+                val r = job()
+                if (r != null) {
+                    result.compareAndSet(null, r)
+                    latch.countDown()
+                } else if (pending.decrementAndGet() == 0) {
+                    latch.countDown()
+                }
+            }.apply { isDaemon = true }.start()
+        }
+
+        run { viaGoogle(text, target) }
+        if (!latch.await(2500, TimeUnit.MILLISECONDS)) {
+            pending.incrementAndGet()
+            run { viaMyMemory(text, target) }
+            latch.await(6000, TimeUnit.MILLISECONDS)
+        }
+        return result.get()
+    }
+
+    /** Opens the first internet connection early so the real translation is fast. */
+    fun warmUp() {
+        Thread {
+            httpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=te&dt=t&q=hi")
+        }.apply { isDaemon = true }.start()
+    }
 
     private fun httpGet(url: String): String? {
         return try {
             val c = URL(url).openConnection() as HttpURLConnection
-            c.connectTimeout = 8000
-            c.readTimeout = 8000
+            c.connectTimeout = 4000
+            c.readTimeout = 5000
             c.setRequestProperty("User-Agent", "Mozilla/5.0")
             if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readText() } else null
         } catch (e: Exception) {
