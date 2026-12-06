@@ -1,10 +1,15 @@
 package com.wordlens.app
 
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
@@ -14,6 +19,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -67,6 +73,7 @@ class OverlayService : Service() {
     private val lock = Any()
 
     private var bubble: TextView? = null
+    private var pulse: ObjectAnimator? = null
     private var selection: SelectionView? = null
     private var card: View? = null
     private var translatedTv: TextView? = null
@@ -77,6 +84,7 @@ class OverlayService : Service() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun prefs() = getSharedPreferences("wordlens", MODE_PRIVATE)
+    private fun langLabel() = Langs.list[langIndex].second.substringBefore(" (") + "  ⇄"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -113,6 +121,7 @@ class OverlayService : Service() {
             langIndex = prefs().getInt("lang", 0)
             setupCapture()
             addBubble()
+            warmUp()
         } catch (e: Exception) {
             Toast.makeText(this, "Could not start screen capture: ${e.message}", Toast.LENGTH_LONG).show()
             stopSelf()
@@ -133,7 +142,7 @@ class OverlayService : Service() {
         val n: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("WordLens is running")
-            .setContentText("Tap the orange button while watching")
+            .setContentText("Tap the glowing button while watching")
             .addAction(0, "Stop", stopPi)
             .setOngoing(true)
             .build()
@@ -240,22 +249,31 @@ class OverlayService : Service() {
     }
 
     private fun addBubble() {
-        val size = dp(54)
+        val size = dp(66)
         val tv = TextView(this).apply {
-            text = "Tr"
-            textSize = 17f
+            text = "文A"
+            textSize = 15f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
+            val glow = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xEEFF6D00.toInt())
-                setStroke(dp(2), Color.WHITE)
+                setColor(0x33FF7A59)
             }
+            val core = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFFF9A44.toInt(), 0xFFFC6076.toInt())
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), 0xCCFFFFFF.toInt())
+            }
+            val layers = LayerDrawable(arrayOf(glow, core))
+            layers.setLayerInset(1, dp(8), dp(8), dp(8), dp(8))
+            background = layers
         }
         val params = overlayParams(size, size, WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(8)
+            x = dp(6)
             y = dp(160)
         }
 
@@ -292,6 +310,17 @@ class OverlayService : Service() {
         }
         wm.addView(tv, params)
         bubble = tv
+
+        pulse = ObjectAnimator.ofPropertyValuesHolder(
+            tv,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 0.9f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.9f)
+        ).apply {
+            duration = 1100
+            repeatCount = ObjectAnimator.INFINITE
+            repeatMode = ObjectAnimator.REVERSE
+            start()
+        }
     }
 
     private fun onBubbleClick() {
@@ -314,7 +343,9 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         )
         p.gravity = Gravity.TOP or Gravity.START
+        view.alpha = 0f
         wm.addView(view, p)
+        view.animate().alpha(1f).setDuration(180).start()
         selection = view
         bubble?.visibility = View.GONE
     }
@@ -371,11 +402,36 @@ class OverlayService : Service() {
             val out = Translator.translate(text, code)
             main.post {
                 if (id == requestId) {
-                    translatedTv?.text = out ?: "Could not translate. Check your internet."
+                    translatedTv?.apply {
+                        this.text = out ?: "Could not translate. Check your internet."
+                        alpha = 0f
+                        animate().alpha(1f).setDuration(220).start()
+                    }
                 }
             }
         }
     }
+
+    private fun pill(txt: String, size: Float, bold: Boolean, filled: Boolean): TextView =
+        TextView(this).apply {
+            text = txt
+            textSize = size
+            setTextColor(Color.WHITE)
+            if (bold) setTypeface(null, Typeface.BOLD)
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = if (filled) {
+                GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(0xFFFF9A44.toInt(), 0xFFFC6076.toInt())
+                ).apply { cornerRadius = dp(20).toFloat() }
+            } else {
+                GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(0x1AFFFFFF)
+                    setStroke(dp(1), 0x44FFFFFF)
+                }
+            }
+        }
 
     private fun showCard(original: String, message: String?, doTranslate: Boolean) {
         removeCard()
@@ -383,60 +439,94 @@ class OverlayService : Service() {
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(8))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(0xF0202124.toInt())
+            setPadding(dp(18), dp(14), dp(18), dp(16))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xF21E1B4B.toInt(), 0xF20F172A.toInt())
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), 0x44FFFFFF)
             }
         }
         val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
         val match = LinearLayout.LayoutParams.MATCH_PARENT
 
+        // Header row: ENGLISH ........ Copy  [language]  X
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tag = TextView(this).apply {
+            text = "ENGLISH"
+            textSize = 11f
+            letterSpacing = 0.14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFFA5B4FC.toInt())
+        }
+        header.addView(tag, LinearLayout.LayoutParams(0, wrap, 1f))
+
+        val copy = pill("Copy", 13f, false, false).apply {
+            setOnClickListener {
+                val t = translatedTv?.text?.toString().orEmpty()
+                if (t.isNotBlank() && t != "Translating…") {
+                    val cm = this@OverlayService.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("translation", t))
+                    Toast.makeText(this@OverlayService, "Copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        header.addView(copy)
+
+        val lang = pill(langLabel(), 14f, true, true).apply {
+            setOnClickListener {
+                langIndex = (langIndex + 1) % Langs.list.size
+                prefs().edit().putInt("lang", langIndex).apply()
+                text = langLabel()
+                if (currentText.isNotEmpty()) runTranslation()
+            }
+        }
+        header.addView(lang, LinearLayout.LayoutParams(wrap, wrap).apply { leftMargin = dp(8) })
+
+        val close = TextView(this).apply {
+            text = "✕"
+            textSize = 18f
+            setTextColor(0xFFC7D2FE.toInt())
+            setPadding(dp(12), dp(6), dp(4), dp(6))
+            setOnClickListener { removeCard() }
+        }
+        header.addView(close)
+        box.addView(header, LinearLayout.LayoutParams(match, wrap))
+        langBtn = lang
+
         if (original.isNotEmpty()) {
             box.addView(TextView(this).apply {
                 text = original
-                textSize = 14f
-                setTextColor(0xFFBDC1C6.toInt())
-            }, LinearLayout.LayoutParams(match, wrap))
+                textSize = 15f
+                setTypeface(null, Typeface.ITALIC)
+                setTextColor(0xFFC7D2FE.toInt())
+            }, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(10) })
+
+            box.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) },
+                LinearLayout.LayoutParams(match, dp(1)).apply {
+                    topMargin = dp(10)
+                    bottomMargin = dp(10)
+                })
         }
 
         val tr = TextView(this).apply {
             text = message ?: "Translating…"
-            textSize = 20f
+            textSize = if (original.isEmpty()) 16f else 24f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(6), 0, dp(6))
+            setLineSpacing(0f, 1.15f)
         }
-        box.addView(tr, LinearLayout.LayoutParams(match, wrap))
-        translatedTv = tr
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-        }
-        val lang = TextView(this).apply {
-            text = Langs.list[langIndex].second.substringBefore(" (") + "  ▸"
-            textSize = 15f
-            setTextColor(0xFFFFB74D.toInt())
-            setPadding(dp(8), dp(8), dp(20), dp(8))
-            setOnClickListener {
-                langIndex = (langIndex + 1) % Langs.list.size
-                prefs().edit().putInt("lang", langIndex).apply()
-                text = Langs.list[langIndex].second.substringBefore(" (") + "  ▸"
-                if (currentText.isNotEmpty()) runTranslation()
+        box.addView(
+            tr,
+            LinearLayout.LayoutParams(match, wrap).apply {
+                if (original.isEmpty()) topMargin = dp(10)
             }
-        }
-        val close = TextView(this).apply {
-            text = "✕"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            setOnClickListener { removeCard() }
-        }
-        row.addView(lang)
-        row.addView(close)
-        box.addView(row, LinearLayout.LayoutParams(match, wrap))
-        langBtn = lang
+        )
+        translatedTv = tr
 
         val (sw, _, _) = screenSize()
         val width = min((sw * 0.92f).toInt(), dp(600))
@@ -444,7 +534,10 @@ class OverlayService : Service() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(24)
         }
+        box.alpha = 0f
+        box.translationY = -dp(24).toFloat()
         wm.addView(box, p)
+        box.animate().alpha(1f).translationY(0f).setDuration(240).start()
         card = box
 
         if (doTranslate) runTranslation()
@@ -457,10 +550,24 @@ class OverlayService : Service() {
         langBtn = null
     }
 
+    // ---------- Warm-up (makes the first translation fast) ----------
+
+    private fun warmUp() {
+        Translator.warmUp()
+        try {
+            val tiny = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            recognizer.process(InputImage.fromBitmap(tiny, 0))
+        } catch (e: Exception) {
+            // not important
+        }
+    }
+
     // ---------- Cleanup ----------
 
     override fun onDestroy() {
         super.onDestroy()
+        pulse?.cancel()
+        pulse = null
         closeSelection()
         removeCard()
         bubble?.let { try { wm.removeView(it) } catch (e: Exception) {} }
