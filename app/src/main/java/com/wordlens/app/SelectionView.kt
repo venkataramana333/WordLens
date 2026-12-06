@@ -25,22 +25,34 @@ class SelectionView(
 ) : View(context) {
 
     private val density = resources.displayMetrics.density
-    private fun dp(v: Int) = v * density
+    private fun dp(v: Number) = v.toFloat() * density
 
-    private val dimPaint = Paint().apply { color = 0x99000000.toInt() }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFB74D.toInt()
+    private val dimPaint = Paint().apply { color = 0xA6000000.toInt() }
+    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xCCFFFFFF.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = dp(2)
+        strokeWidth = dp(1.5)
+    }
+    private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFF9A44.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = dp(4)
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE61E1B4B.toInt() }
+    private val pillStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x55FFFFFF
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1)
     }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = dp(16)
+        textSize = dp(15)
     }
     private val cancelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFB74D.toInt()
-        textSize = dp(18)
-        textAlign = Paint.Align.RIGHT
+        color = 0xFFFF9A44.toInt()
+        textSize = dp(15)
+        isFakeBoldText = true
     }
 
     private val loc = IntArray(2)
@@ -48,12 +60,38 @@ class SelectionView(
     private var downX = 0f
     private var downY = 0f
     private val cancelArea = RectF()
+    private val cancelText = "✕  Cancel"
+    private val hintText = "Drag a box around the word"
 
     private fun drawShot(c: Canvas) {
         c.save()
         c.translate(-loc[0].toFloat(), -loc[1].toFloat())
         c.drawBitmap(shot, null, RectF(0f, 0f, screenW.toFloat(), screenH.toFloat()), null)
         c.restore()
+    }
+
+    private fun drawPill(c: Canvas, text: String, paint: Paint, left: Float, top: Float, out: RectF?) {
+        val padX = dp(16)
+        val h = dp(38)
+        val w = paint.measureText(text) + padX * 2
+        val r = RectF(left, top, left + w, top + h)
+        c.drawRoundRect(r, h / 2, h / 2, pillPaint)
+        c.drawRoundRect(r, h / 2, h / 2, pillStroke)
+        val fm = paint.fontMetrics
+        c.drawText(text, left + padX, r.centerY() - (fm.ascent + fm.descent) / 2, paint)
+        out?.set(r)
+    }
+
+    private fun drawBrackets(c: Canvas, r: RectF) {
+        val l = dp(18)
+        c.drawLine(r.left, r.top, r.left + l, r.top, bracketPaint)
+        c.drawLine(r.left, r.top, r.left, r.top + l, bracketPaint)
+        c.drawLine(r.right, r.top, r.right - l, r.top, bracketPaint)
+        c.drawLine(r.right, r.top, r.right, r.top + l, bracketPaint)
+        c.drawLine(r.left, r.bottom, r.left + l, r.bottom, bracketPaint)
+        c.drawLine(r.left, r.bottom, r.left, r.bottom - l, bracketPaint)
+        c.drawLine(r.right, r.bottom, r.right - l, r.bottom, bracketPaint)
+        c.drawLine(r.right, r.bottom, r.right, r.bottom - l, bracketPaint)
     }
 
     override fun onDraw(c: Canvas) {
@@ -65,11 +103,14 @@ class SelectionView(
             c.clipRect(it)
             drawShot(c)
             c.restore()
-            c.drawRect(it, strokePaint)
+            c.drawRect(it, framePaint)
+            drawBrackets(c, it)
         }
-        c.drawText("Drag a box around the word", dp(16), dp(36), hintPaint)
-        cancelArea.set(width - dp(130), dp(6), width - dp(6), dp(54))
-        c.drawText("✕ Cancel", width - dp(16), dp(36), cancelPaint)
+        val top = dp(24)
+        drawPill(c, hintText, hintPaint, dp(20), top, null)
+        val cw = cancelPaint.measureText(cancelText) + dp(32)
+        drawPill(c, cancelText, cancelPaint, width - dp(20) - cw, top, cancelArea)
+        cancelArea.inset(-dp(8), -dp(8))
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
