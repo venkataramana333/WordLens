@@ -282,27 +282,58 @@ class OverlayService : Service() {
         var touchX = 0f
         var touchY = 0f
         var moved = false
+        var heldStop = false
+        val longPress = Runnable {
+            if (!moved) {
+                heldStop = true
+                hideCloseTarget()
+                Toast.makeText(this, "WordLens stopped", Toast.LENGTH_SHORT).show()
+                stopSelf()
+            }
+        }
         tv.setOnTouchListener { v, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = params.x; startY = params.y
                     touchX = e.rawX; touchY = e.rawY
                     moved = false
+                    heldStop = false
+                    main.removeCallbacks(longPress)
+                    main.postDelayed(longPress, 1000)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - touchX
                     val dy = e.rawY - touchY
-                    if (abs(dx) > 12 || abs(dy) > 12) moved = true
+                    if (abs(dx) > 12 || abs(dy) > 12) {
+                        moved = true
+                        main.removeCallbacks(longPress)
+                    }
                     if (moved) {
+                        if (closeTarget == null) showCloseTarget()
                         params.x = (startX + dx).toInt()
                         params.y = (startY + dy).toInt()
                         wm.updateViewLayout(v, params)
+                        setTargetActive(isNearTarget(params, size))
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) onBubbleClick()
+                    main.removeCallbacks(longPress)
+                    if (heldStop) return@setOnTouchListener true
+                    val shouldStop = moved && isNearTarget(params, size)
+                    hideCloseTarget()
+                    if (shouldStop) {
+                        Toast.makeText(this, "WordLens stopped", Toast.LENGTH_SHORT).show()
+                        stopSelf()
+                    } else if (!moved) {
+                        onBubbleClick()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(longPress)
+                    hideCloseTarget()
                     true
                 }
                 else -> false
@@ -321,6 +352,68 @@ class OverlayService : Service() {
             repeatMode = ObjectAnimator.REVERSE
             start()
         }
+    }
+
+    // ---------- Drag-to-close target ----------
+
+    private var closeTarget: TextView? = null
+    private var closeBg: GradientDrawable? = null
+    private var closeParams: WindowManager.LayoutParams? = null
+    private var closeActive = false
+
+    private fun showCloseTarget() {
+        val t = dp(64)
+        val (sw, sh, _) = screenSize()
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xCC1F2937.toInt())
+            setStroke(dp(2), 0x88FFFFFF.toInt())
+        }
+        val v = TextView(this).apply {
+            text = "✕"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = bg
+            alpha = 0f
+        }
+        val p = overlayParams(t, t, WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (sw - t) / 2
+            y = sh - t - dp(110)
+        }
+        wm.addView(v, p)
+        v.animate().alpha(1f).setDuration(150).start()
+        closeTarget = v
+        closeBg = bg
+        closeParams = p
+        closeActive = false
+    }
+
+    private fun isNearTarget(bp: WindowManager.LayoutParams, size: Int): Boolean {
+        val tp = closeParams ?: return false
+        val t = dp(64)
+        val dx = (bp.x + size / 2) - (tp.x + t / 2)
+        val dy = (bp.y + size / 2) - (tp.y + t / 2)
+        val r = dp(70)
+        return dx * dx + dy * dy < r * r
+    }
+
+    private fun setTargetActive(active: Boolean) {
+        if (active == closeActive) return
+        closeActive = active
+        closeBg?.setColor(if (active) 0xFFEF4444.toInt() else 0xCC1F2937.toInt())
+        val scale = if (active) 1.3f else 1f
+        closeTarget?.animate()?.scaleX(scale)?.scaleY(scale)?.setDuration(120)?.start()
+    }
+
+    private fun hideCloseTarget() {
+        closeTarget?.let { try { wm.removeView(it) } catch (e: Exception) {} }
+        closeTarget = null
+        closeBg = null
+        closeParams = null
+        closeActive = false
     }
 
     private fun onBubbleClick() {
@@ -568,6 +661,7 @@ class OverlayService : Service() {
         super.onDestroy()
         pulse?.cancel()
         pulse = null
+        hideCloseTarget()
         closeSelection()
         removeCard()
         bubble?.let { try { wm.removeView(it) } catch (e: Exception) {} }
