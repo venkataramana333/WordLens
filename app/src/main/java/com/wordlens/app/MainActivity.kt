@@ -3,6 +3,7 @@ package com.wordlens.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -147,8 +148,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Logo + title
-        val logo = ImageView(this).apply { setImageResource(R.drawable.ic_launcher) }
-        root.addView(logo, lp(dp(92), dp(92)))
+        val logoOpts = BitmapFactory.Options().apply { inScaled = false }
+        val logo = ImageView(this).apply {
+            setImageBitmap(BitmapFactory.decodeResource(resources, R.drawable.luffy, logoOpts))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        root.addView(logo, lp(dp(130), dp(130)))
         root.addView(
             tv("WordLens", 36f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER
