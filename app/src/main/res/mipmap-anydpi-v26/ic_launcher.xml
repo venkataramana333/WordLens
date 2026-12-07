@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:endColor="#FF6D28D9"
+                android:startColor="#FF1E1B4B"
+                android:type="linear" />
+        </shape>
+    </background>
+    <foreground>
+        <inset
+            android:drawable="@drawable/luffy_icon"
+            android:inset="18%" />
+    </foreground>
+</adaptive-icon>
