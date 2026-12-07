@@ -77,6 +77,7 @@ class OverlayService : Service() {
     private var selection: SelectionView? = null
     private var card: View? = null
     private var translatedTv: TextView? = null
+    private var extraTv: TextView? = null
     private var langBtn: TextView? = null
     private var currentText = ""
     private var requestId = 0
@@ -491,14 +492,31 @@ class OverlayService : Service() {
         val code = Langs.list[langIndex].first
         val id = ++requestId
         translatedTv?.text = "Translating…"
+        extraTv?.visibility = View.GONE
         executor.execute {
             val out = Translator.translate(text, code)
             main.post {
                 if (id == requestId) {
                     translatedTv?.apply {
-                        this.text = out ?: "Could not translate. Check your internet."
+                        this.text = out?.main ?: "Could not translate. Check your internet."
                         alpha = 0f
                         animate().alpha(1f).setDuration(220).start()
+                    }
+                    val lines = ArrayList<String>()
+                    val roman = out?.roman
+                    if (roman != null && roman.isNotBlank()) lines.add(roman)
+                    if (out != null && out.alts.isNotEmpty()) {
+                        lines.add("Also: " + out.alts.joinToString("  •  "))
+                    }
+                    extraTv?.apply {
+                        if (lines.isEmpty()) {
+                            visibility = View.GONE
+                        } else {
+                            this.text = lines.joinToString("\n")
+                            visibility = View.VISIBLE
+                            alpha = 0f
+                            animate().alpha(1f).setDuration(260).start()
+                        }
                     }
                 }
             }
@@ -621,6 +639,15 @@ class OverlayService : Service() {
         )
         translatedTv = tr
 
+        val extra = TextView(this).apply {
+            textSize = 15f
+            setTextColor(0xFFA5B4FC.toInt())
+            setLineSpacing(0f, 1.2f)
+            visibility = View.GONE
+        }
+        box.addView(extra, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(8) })
+        extraTv = extra
+
         val (sw, _, _) = screenSize()
         val width = min((sw * 0.92f).toInt(), dp(600))
         val p = overlayParams(width, WindowManager.LayoutParams.WRAP_CONTENT, 0).apply {
@@ -640,6 +667,7 @@ class OverlayService : Service() {
         card?.let { try { wm.removeView(it) } catch (e: Exception) {} }
         card = null
         translatedTv = null
+        extraTv = null
         langBtn = null
     }
 
